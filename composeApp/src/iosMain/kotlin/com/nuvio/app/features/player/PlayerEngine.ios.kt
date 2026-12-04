@@ -94,6 +94,8 @@ actual fun PlatformPlayerSurface(
     val bridge = remember {
         NuvioPlayerBridgeFactory.create()
     }
+    val castableSource = isIosCastableSource(sourceUrl, sourceAudioUrl)
+    var nowPlayingInfo by remember(sourceUrl) { mutableStateOf<PlayerNowPlayingInfo?>(null) }
 
     if (bridge == null) {
         LaunchedEffect(Unit) {
@@ -141,7 +143,7 @@ actual fun PlatformPlayerSurface(
         bridge.setMotionInterpolation(motionSmoothingActive)
     }
 
-    val controller = remember(bridge) {
+    val controller = remember(bridge, sourceUrl, sourceAudioUrl, streamType) {
         object : PlayerEngineController, PlayerSystemControlSource {
             private var lastAppliedVolume: Float? = null
             private var lastLoggedAudioTracks: String? = null
@@ -161,33 +163,42 @@ actual fun PlatformPlayerSurface(
 
             override fun play() {
                 InAppLogger.debug("Player/iOS", "control play positionMs=${bridge.getPositionMs()}")
-                bridge.play()
+                if (castableSource && bridge.isCasting()) bridge.castPlay() else bridge.play()
             }
 
             override fun pause() {
                 InAppLogger.debug("Player/iOS", "control pause positionMs=${bridge.getPositionMs()}")
-                bridge.pause()
+                if (castableSource && bridge.isCasting()) bridge.castPause() else bridge.pause()
             }
 
             override fun seekTo(positionMs: Long) {
                 val targetMs = positionMs.coerceAtLeast(0L)
                 InAppLogger.info("Player/iOS", "control seekTo fromMs=${bridge.getPositionMs()} targetMs=$targetMs")
-                bridge.seekTo(targetMs)
+                if (castableSource && bridge.isCasting()) bridge.castSeekTo(targetMs) else bridge.seekTo(targetMs)
             }
 
             override fun seekBy(offsetMs: Long) {
-                val currentMs = bridge.getPositionMs().coerceAtLeast(0L)
+                val currentMs = if (castableSource && bridge.isCasting()) {
+                    bridge.getCastPositionMs().coerceAtLeast(0L)
+                } else {
+                    bridge.getPositionMs().coerceAtLeast(0L)
+                }
                 val targetMs = (currentMs + offsetMs).coerceAtLeast(0L)
                 InAppLogger.info("Player/iOS", "control seekBy offsetMs=$offsetMs fromMs=$currentMs targetMs=$targetMs")
-                bridge.seekBy(offsetMs)
+                if (castableSource && bridge.isCasting()) bridge.castSeekTo(targetMs) else bridge.seekBy(offsetMs)
             }
 
             override fun retry() {
                 InAppLogger.info("Player/iOS", "control retry positionMs=${bridge.getPositionMs()}")
-                bridge.retry()
+                if (castableSource && bridge.isCasting()) {
+                    bridge.castPlay()
+                } else {
+                    bridge.retry()
+                }
             }
 
             override fun updateNowPlayingMetadata(info: PlayerNowPlayingInfo) {
+                nowPlayingInfo = info
                 runCatching {
                     bridge.updateNowPlayingMetadata(
                         title = info.title,
@@ -231,10 +242,25 @@ actual fun PlatformPlayerSurface(
 
             override fun setPlaybackSpeed(speed: Float) {
                 InAppLogger.info("Player/iOS", "control speed=$speed")
-                bridge.setPlaybackSpeed(speed)
+                if (castableSource && bridge.isCasting()) {
+                    bridge.castSetPlaybackSpeed(speed)
+                } else {
+                    bridge.setPlaybackSpeed(speed)
+                }
+            }
+
+            override fun showCastDialog() {
+                bridge.showCastDialog()
             }
 
             override fun currentPlayerVolume(): PlayerAudioLevel {
+                if (castableSource && bridge.isCasting()) {
+                    val current = bridge.getCastVolume().coerceIn(0f, 1f)
+                    return PlayerAudioLevel(
+                        fraction = current,
+                        isMuted = bridge.getCastMuted(),
+                    )
+                }
                 val current = bridge.getVolume().coerceIn(0f, 2f)
                 return PlayerAudioLevel(
                     fraction = current,
@@ -243,6 +269,14 @@ actual fun PlatformPlayerSurface(
             }
 
             override fun setPlayerVolume(level: Float): PlayerAudioLevel {
+                if (castableSource && bridge.isCasting()) {
+                    val target = level.coerceIn(0f, 1f)
+                    bridge.castSetVolume(target)
+                    return PlayerAudioLevel(
+                        fraction = target,
+                        isMuted = bridge.getCastMuted(),
+                    )
+                }
                 val target = level.coerceIn(0f, 2f)
                 if (target != lastAppliedVolume) {
                     lastAppliedVolume = target
@@ -256,7 +290,11 @@ actual fun PlatformPlayerSurface(
 
             override fun setMuted(muted: Boolean) {
                 InAppLogger.debug("Player/iOS", "control muted=$muted")
-                bridge.setMuted(muted)
+                if (castableSource && bridge.isCasting()) {
+                    bridge.castSetMuted(muted)
+                } else {
+                    bridge.setMuted(muted)
+                }
             }
 
             private var cachedAudioTracks: List<AudioTrack>? = null
@@ -552,17 +590,17 @@ actual fun PlatformPlayerSurface(
         )
         if (playWhenReady) {
             InAppLogger.debug("Player/iOS", "initial play requested")
-            bridge.play()
+            controller.play()
         } else {
             InAppLogger.debug("Player/iOS", "initial pause requested")
-            bridge.pause()
+            controller.pause()
         }
     }
 
     // Update playWhenReady
     LaunchedEffect(bridge, playWhenReady) {
         InAppLogger.debug("Player/iOS", "playWhenReady changed=$playWhenReady")
-        if (playWhenReady) bridge.play() else bridge.pause()
+        if (playWhenReady) controller.play() else controller.pause()
     }
 
     // Update resize mode
@@ -591,11 +629,29 @@ actual fun PlatformPlayerSurface(
     }
 
     // Polling for snapshots
-    LaunchedEffect(bridge) {
+    LaunchedEffect(bridge, sourceUrl, sourceAudioUrl, streamType) {
         var lastReportedError: String? = null
         var chapters = emptyList<PlayerChapter>()
         var chaptersDurationMs = 0L
+        var wasCasting = false
         while (isActive) {
+            val isCasting = castableSource && bridge.isCasting()
+            if (isCasting) {
+                if (!wasCasting) bridge.pause()
+                val metadata = nowPlayingInfo
+                bridge.loadCastMedia(
+                    url = sourceUrl,
+                    contentType = iosCastContentType(sourceUrl, streamType),
+                    title = metadata?.title.orEmpty(),
+                    subtitle = metadata?.subtitle,
+                    artworkUrl = metadata?.artworkUrl,
+                    positionMs = bridge.getPositionMs().coerceAtLeast(0L),
+                )
+            } else if (wasCasting) {
+                bridge.seekTo(bridge.getCastPositionMs().coerceAtLeast(0L))
+                if (bridge.getCastIsPlaying()) bridge.play()
+            }
+            wasCasting = isCasting
             val durationMs = bridge.getDurationMs()
             if (durationMs > 0L && durationMs != chaptersDurationMs) {
                 chaptersDurationMs = durationMs
@@ -622,22 +678,24 @@ actual fun PlatformPlayerSurface(
                 null
             }
             val snapshot = PlayerPlaybackSnapshot(
-                isLoading = bridge.getIsLoading(),
-                isOpening = bridge.getIsOpening(),
-                isPlaying = bridge.getIsPlaying(),
-                isEnded = bridge.getIsEnded(),
-                durationMs = durationMs,
-                positionMs = bridge.getPositionMs(),
-                bufferedPositionMs = bridge.getBufferedMs(),
-                playbackSpeed = bridge.getPlaybackSpeed(),
+                isLoading = if (isCasting) bridge.getCastIsLoading() else bridge.getIsLoading(),
+                isOpening = if (isCasting) bridge.getCastIsLoading() else bridge.getIsOpening(),
+                isPlaying = if (isCasting) bridge.getCastIsPlaying() else bridge.getIsPlaying(),
+                isEnded = if (isCasting) bridge.getCastIsEnded() else bridge.getIsEnded(),
+                durationMs = if (isCasting) bridge.getCastDurationMs().takeIf { it > 0L } ?: durationMs else durationMs,
+                positionMs = if (isCasting) bridge.getCastPositionMs() else bridge.getPositionMs(),
+                bufferedPositionMs = if (isCasting) bridge.getCastPositionMs() else bridge.getBufferedMs(),
+                playbackSpeed = if (isCasting) 1f else bridge.getPlaybackSpeed(),
                 videoWidth = videoWidth,
                 videoHeight = videoHeight,
                 mediaInfoJson = bridge.getMediaInfoJson(),
                 chapters = chapters,
-            ).copy(animeEnhancement = animeStatus)
+                castAvailable = bridge.isCastAvailable(),
+                castDeviceName = bridge.getCastDeviceName(),
+            ).copy(animeEnhancement = if (isCasting) null else animeStatus)
             latestOnSnapshot.value(snapshot)
             val errorMessage = bridge.getErrorMessage().ifBlank { null }
-            if (errorMessage != lastReportedError) {
+            if (!isCasting && errorMessage != lastReportedError) {
                 lastReportedError = errorMessage
                 if (errorMessage != null) {
                     InAppLogger.error("Player/iOS", "Bridge error=$errorMessage")
@@ -684,15 +742,20 @@ actual fun PlatformPlayerSurface(
             },
             interactive = false,
         )
+        if (castableSource && bridge.isCasting()) {
+            PlayerCastOverlay(bridge.getCastDeviceName().orEmpty())
+        }
         val subtitleCues = remember(subtitleText) { parseMpvSubtitleText(subtitleText) }
-        StyledSubtitleOverlay(
-            subtitleCues,
-            subtitleStyle,
-            videoResizeMode = resizeMode,
-            controlsVisible = controlsVisible,
-        )
+        if (!castableSource || !bridge.isCasting()) {
+            StyledSubtitleOverlay(
+                subtitleCues,
+                subtitleStyle,
+                videoResizeMode = resizeMode,
+                controlsVisible = controlsVisible,
+            )
+        }
         
-        if (useNativeController) {
+        if (useNativeController && (!castableSource || !bridge.isCasting())) {
             var isPlayingLocal by remember { mutableStateOf(playWhenReady) }
             
             Box(
@@ -701,10 +764,10 @@ actual fun PlatformPlayerSurface(
                     .background(if (!isPlayingLocal) Color.Black.copy(alpha = 0.4f) else Color.Transparent)
                     .clickable {
                         if (isPlayingLocal) {
-                            bridge.pause()
+                        controller.pause()
                             isPlayingLocal = false
                         } else {
-                            bridge.play()
+                        controller.play()
                             isPlayingLocal = true
                         }
                     },

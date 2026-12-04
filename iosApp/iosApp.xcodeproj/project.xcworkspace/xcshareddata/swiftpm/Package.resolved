@@ -2,6 +2,15 @@
   "originHash" : "0f2ac5037eac76ce1785f61b77868706a5362b1251da993b19a3912dfab7afec",
   "pins" : [
     {
+      "identity" : "googlecastsdk-ios-no-bluetooth",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/BookBeat/GoogleCastSDK-ios-no-bluetooth",
+      "state" : {
+        "revision" : "27fac194ff5c7ab5e45ea7a6a58bdde5160542e5",
+        "version" : "4.8.4"
+      }
+    },
+    {
       "identity" : "onnxruntime-libs",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/csukuangfj/onnxruntime-libs",
