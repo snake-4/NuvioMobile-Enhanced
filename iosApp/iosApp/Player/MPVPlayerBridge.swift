@@ -72,6 +72,40 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     func pause() { playerVC?.pausePlayback() }
     func seekTo(positionMs: Int64) { playerVC?.seekToMs(positionMs) }
     func seekBy(offsetMs: Int64) { playerVC?.seekByMs(offsetMs) }
+    func isCastAvailable() -> Bool { NuvioCastManager.shared.isCastAvailable }
+    func isCasting() -> Bool { NuvioCastManager.shared.isCasting }
+    func getCastDeviceName() -> String? { NuvioCastManager.shared.deviceName }
+    func showCastDialog() { NuvioCastManager.shared.showCastDialog() }
+    func loadCastMedia(
+        url: String,
+        contentType: String,
+        title: String,
+        subtitle: String?,
+        artworkUrl: String?,
+        positionMs: Int64
+    ) {
+        NuvioCastManager.shared.loadMedia(
+            url: url,
+            contentType: contentType,
+            title: title,
+            subtitle: subtitle,
+            artworkUrl: artworkUrl,
+            positionMs: positionMs
+        )
+    }
+    func castPlay() { NuvioCastManager.shared.play() }
+    func castPause() { NuvioCastManager.shared.pause() }
+    func castSeekTo(positionMs: Int64) { NuvioCastManager.shared.seekTo(positionMs: positionMs) }
+    func castSetPlaybackSpeed(speed: Float) { NuvioCastManager.shared.setPlaybackSpeed(speed) }
+    func getCastVolume() -> Float { NuvioCastManager.shared.volume }
+    func getCastMuted() -> Bool { NuvioCastManager.shared.isMuted }
+    func castSetVolume(level: Float) { NuvioCastManager.shared.setVolume(level) }
+    func castSetMuted(muted: Bool) { NuvioCastManager.shared.setMuted(muted) }
+    func getCastIsPlaying() -> Bool { NuvioCastManager.shared.isPlaying }
+    func getCastIsLoading() -> Bool { NuvioCastManager.shared.isLoading }
+    func getCastIsEnded() -> Bool { NuvioCastManager.shared.isEnded }
+    func getCastPositionMs() -> Int64 { NuvioCastManager.shared.positionMs }
+    func getCastDurationMs() -> Int64 { NuvioCastManager.shared.durationMs }
     func setSystemControlHandler(handler: PlayerSystemControlHandler?) {
         if let handler {
             ensurePlayerViewController().systemControlHandler = handler

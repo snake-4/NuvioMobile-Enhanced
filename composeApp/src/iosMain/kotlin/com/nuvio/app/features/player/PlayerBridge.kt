@@ -22,6 +22,31 @@ interface NuvioPlayerBridge {
     fun pause()
     fun seekTo(positionMs: Long)
     fun seekBy(offsetMs: Long)
+    fun isCastAvailable(): Boolean
+    fun isCasting(): Boolean
+    fun getCastDeviceName(): String?
+    fun showCastDialog()
+    fun loadCastMedia(
+        url: String,
+        contentType: String,
+        title: String,
+        subtitle: String?,
+        artworkUrl: String?,
+        positionMs: Long,
+    )
+    fun castPlay()
+    fun castPause()
+    fun castSeekTo(positionMs: Long)
+    fun castSetPlaybackSpeed(speed: Float)
+    fun getCastVolume(): Float
+    fun getCastMuted(): Boolean
+    fun castSetVolume(level: Float)
+    fun castSetMuted(muted: Boolean)
+    fun getCastIsPlaying(): Boolean
+    fun getCastIsLoading(): Boolean
+    fun getCastIsEnded(): Boolean
+    fun getCastPositionMs(): Long
+    fun getCastDurationMs(): Long
     fun setSystemControlHandler(handler: PlayerSystemControlHandler?)
     fun getKeepsPlaybackInBackground(): Boolean
     fun retry()
